@@ -1,17 +1,41 @@
 "use client";
 
-import { FormEvent, useEffect, useState } from "react";
-import type { QueueItem } from "@/lib/types";
-import { formatDuration, thumbnailUrl } from "@/lib/youtube";
+import { FormEvent, ReactNode, useEffect, useState } from "react";
+import type { PartyState, QueueItem } from "@/lib/types";
+import { formatDuration } from "@/lib/youtube";
 import PinInput from "../components/PinInput";
 import QueueList from "../components/QueueList";
-import SkipMeter from "../components/SkipMeter";
 import { useGuestId } from "../components/useGuestId";
 import { useHostToken } from "../components/useHostToken";
 import { useNickname } from "../components/useNickname";
 import { postJson, usePartyState } from "../components/usePartyState";
 
-function NicknameForm({ initial, onSave, onCancel }: { initial: string; onSave: (v: string) => void; onCancel?: () => void }) {
+const inputClass =
+  "w-full rounded-2xl bg-white/10 px-4 py-3.5 text-base outline-none ring-pink-500 placeholder:text-white/40 focus:ring-2";
+const primaryButton =
+  "rounded-2xl bg-pink-600 py-3.5 font-semibold transition hover:bg-pink-500 disabled:opacity-40";
+
+/** Bottom sheet used for renaming and the host PIN. */
+function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  return (
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center" onClick={onClose}>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex w-full max-w-md animate-toast-in flex-col gap-4 rounded-t-3xl bg-slate-900 p-6 pb-10 shadow-2xl sm:rounded-3xl sm:pb-6"
+      >
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-bold">{title}</h2>
+          <button onClick={onClose} className="-mr-2 rounded-full px-3 py-1 text-2xl text-white/50 hover:text-white" aria-label="Close">
+            ×
+          </button>
+        </div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function NameForm({ initial, submitLabel, onSave }: { initial: string; submitLabel: string; onSave: (v: string) => void }) {
   const [value, setValue] = useState(initial);
   return (
     <form
@@ -19,12 +43,8 @@ function NicknameForm({ initial, onSave, onCancel }: { initial: string; onSave: 
         e.preventDefault();
         if (value.trim()) onSave(value);
       }}
-      className="flex flex-col gap-3 rounded-2xl bg-white/5 p-4"
+      className="flex w-full flex-col gap-3"
     >
-      <label htmlFor="nickname" className="font-semibold">
-        👋 What should we call you?
-      </label>
-      <p className="-mt-2 text-sm text-white/60">Shown on the TV next to the songs you add.</p>
       <input
         id="nickname"
         value={value}
@@ -33,38 +53,38 @@ function NicknameForm({ initial, onSave, onCancel }: { initial: string; onSave: 
         autoFocus
         autoComplete="nickname"
         placeholder="Your name"
-        className="rounded-xl bg-white/10 px-4 py-3 text-base outline-none ring-pink-500 placeholder:text-white/40 focus:ring-2"
+        aria-label="Your name"
+        className={`${inputClass} text-center`}
       />
-      <div className="flex gap-2">
-        {onCancel && (
-          <button type="button" onClick={onCancel} className="flex-1 rounded-xl bg-white/10 py-3 font-semibold hover:bg-white/20">
-            Cancel
-          </button>
-        )}
-        <button
-          type="submit"
-          disabled={!value.trim()}
-          className="flex-1 rounded-xl bg-pink-600 py-3 font-semibold hover:bg-pink-500 disabled:opacity-40"
-        >
-          Let&apos;s go 🎉
-        </button>
-      </div>
+      <button type="submit" disabled={!value.trim()} className={primaryButton}>
+        {submitLabel}
+      </button>
     </form>
   );
 }
 
-function HostLogin({
-  pinSet,
-  onToken,
-  onClose,
-}: {
-  pinSet: boolean;
-  onToken: (token: string) => void;
-  onClose: () => void;
-}) {
+/** First visit: just ask for a name. */
+function Welcome({ onSave }: { onSave: (v: string) => void }) {
+  return (
+    <main className="mx-auto flex min-h-screen max-w-sm flex-col items-center justify-center gap-6 p-6 text-center">
+      <div className="text-6xl">🎉</div>
+      <div>
+        <h1 className="text-3xl font-bold">Party Queue</h1>
+        <p className="mt-2 text-white/60">What should we call you?</p>
+      </div>
+      <NameForm initial="" submitLabel="Join the party" onSave={onSave} />
+    </main>
+  );
+}
+
+function HostLogin({ pinSet, onToken }: { pinSet: boolean; onToken: (token: string) => void }) {
   const [pin, setPin] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  if (!pinSet) {
+    return <p className="text-sm text-white/70">No host PIN yet — set one from ⚙️ on the TV first.</p>;
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -72,278 +92,257 @@ function HostLogin({
     setBusy(true);
     const { ok, data } = await postJson("/api/host/login", { pin });
     setBusy(false);
-    if (ok) onToken(data.token);
-    else {
-      setErr(data.error ?? "Couldn't log in");
-      setPin("");
-    }
+    if (ok) return onToken(data.token);
+    setErr(data.error ?? "Couldn't log in");
+    setPin("");
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/60 backdrop-blur-sm sm:items-center" onClick={onClose}>
-      <form
-        onSubmit={submit}
-        onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-md animate-toast-in flex-col gap-4 rounded-t-3xl bg-slate-900 p-6 pb-10 shadow-2xl sm:rounded-3xl sm:pb-6"
-      >
-        <div className="flex items-center justify-between">
-          <h2 className="text-xl font-bold">👑 Host controls</h2>
-          <button type="button" onClick={onClose} className="rounded-lg px-2 text-2xl text-white/60 hover:text-white" aria-label="Close">
-            ×
+    <form onSubmit={submit} className="flex flex-col gap-3">
+      <PinInput value={pin} onChange={setPin} autoFocus size="lg" />
+      {err && <p className="text-center text-sm text-red-300">{err}</p>}
+      <button type="submit" disabled={pin.length !== 4 || busy} className={primaryButton}>
+        {busy ? "Checking…" : "Unlock"}
+      </button>
+    </form>
+  );
+}
+
+function NowPlaying({
+  state,
+  isHost,
+  canVote,
+  onVote,
+  onPause,
+  onSkip,
+}: {
+  state: PartyState;
+  isHost: boolean;
+  canVote: boolean;
+  onVote: () => void;
+  onPause: () => void;
+  onSkip: () => void;
+}) {
+  const current = state.current;
+  if (!current) {
+    return (
+      <div className="flex aspect-video flex-col items-center justify-center gap-2 rounded-3xl bg-white/5 text-white/50">
+        <span className="text-4xl">🎵</span>
+        <p className="text-sm">Nothing playing — add the first song!</p>
+      </div>
+    );
+  }
+
+  const meta = [current.mine ? "You" : current.addedBy, current.duration !== null && formatDuration(current.duration)].filter(Boolean);
+  const pct = Math.min(100, (state.skipVotes / state.skipThreshold) * 100);
+  const secondary = "flex-1 rounded-2xl bg-white/10 py-3.5 font-semibold transition hover:bg-white/15";
+
+  return (
+    <section className="flex flex-col gap-3">
+      <div className="relative aspect-video overflow-hidden rounded-3xl bg-black shadow-xl shadow-black/40">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        <img src={`https://i.ytimg.com/vi/${current.videoId}/hqdefault.jpg`} alt="" className="absolute inset-0 h-full w-full object-cover" />
+        <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/30 to-transparent" />
+        <span className="absolute left-3 top-3 rounded-full bg-black/60 px-2.5 py-1 text-xs font-semibold backdrop-blur">
+          {state.paused ? "❚❚ Paused" : "▶ Now playing"}
+        </span>
+        <div className="absolute inset-x-0 bottom-0 p-4">
+          <p className="line-clamp-2 text-lg font-bold leading-snug">{current.title}</p>
+          {meta.length > 0 && <p className="text-sm text-white/70">{meta.join(" · ")}</p>}
+        </div>
+      </div>
+
+      {isHost ? (
+        <div className="flex gap-2">
+          <button onClick={onPause} className={secondary}>
+            {state.paused ? "▶ Play" : "❚❚ Pause"}
+          </button>
+          <button onClick={onSkip} className={secondary}>
+            ⏭ Skip
           </button>
         </div>
-        {pinSet ? (
-          <>
-            <p className="text-sm text-white/70">Enter the 4-digit host PIN.</p>
-            <PinInput value={pin} onChange={setPin} autoFocus size="lg" />
-            {err && <p className="text-center text-sm text-red-300">{err}</p>}
-            <button
-              type="submit"
-              disabled={pin.length !== 4 || busy}
-              className="rounded-xl bg-pink-600 py-3 font-semibold hover:bg-pink-500 disabled:opacity-40"
-            >
-              {busy ? "Checking…" : "🔓 Unlock"}
-            </button>
-          </>
-        ) : (
-          <p className="text-sm text-white/70">
-            No host PIN has been set yet. Set one from the ⚙️ settings on the TV, then come back here 🙂
-          </p>
-        )}
-      </form>
-    </div>
+      ) : current.mine ? (
+        <button onClick={onSkip} disabled={!canVote} className={secondary}>
+          ⏭ Skip my song
+        </button>
+      ) : (
+        // One button that doubles as the vote meter: it fills up as votes come in.
+        <button
+          onClick={onVote}
+          disabled={!canVote || state.hasVoted}
+          className="relative overflow-hidden rounded-2xl bg-white/10 py-3.5 font-semibold transition enabled:hover:bg-white/15"
+        >
+          <span className="absolute inset-y-0 left-0 bg-pink-500/40 transition-all duration-500" style={{ width: `${pct}%` }} />
+          <span className="relative flex items-center justify-between px-5">
+            <span className={state.hasVoted ? "text-white/70" : ""}>{state.hasVoted ? "✓ You voted to skip" : "👎 Vote to skip"}</span>
+            <span className="text-sm text-white/60">
+              {state.skipVotes}/{state.skipThreshold}
+            </span>
+          </span>
+        </button>
+      )}
+    </section>
   );
 }
 
 export default function GuestPage() {
   const guestId = useGuestId();
   const [nickname, setNickname] = useNickname();
-  const [editingName, setEditingName] = useState(false);
   const [hostToken, setHostToken] = useHostToken();
-  const [hostLoginOpen, setHostLoginOpen] = useState(false);
-  const { state, setState, offline } = usePartyState({ guestId, hostToken });
+  const [sheet, setSheet] = useState<"name" | "host" | null>(null);
+  const { state, setState, refresh, offline } = usePartyState({ guestId, hostToken });
   const isHost = !!state?.isHost;
 
   // No PIN on the server (removed, or the server restarted) means the token is meaningless.
   useEffect(() => {
     if (state && hostToken && !state.hostPinSet) setHostToken(null);
   }, [state, hostToken, setHostToken]);
+
   const [url, setUrl] = useState("");
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<{ text: string; ok: boolean } | null>(null);
 
   const flash = (text: string, ok: boolean) => {
     setToast({ text, ok });
-    setTimeout(() => setToast((t) => (t?.text === text ? null : t)), 3500);
+    setTimeout(() => setToast((t) => (t?.text === text ? null : t)), 3000);
+  };
+
+  /** POST, adopt the returned state, and toast the outcome. */
+  const act = async (path: string, body: unknown, success: string | ((data: any) => string)) => {
+    const { ok, data } = await postJson(path, body, hostToken);
+    if (data.state) setState(data.state);
+    flash(ok ? (typeof success === "string" ? success : success(data)) : data.error ?? "That didn't work 😢", ok);
+    return ok;
   };
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busy) return;
+    if (busy || !url.trim()) return;
     setBusy(true);
-    const { ok, data } = await postJson("/api/queue", { url, guestId, nickname });
+    const ok = await act("/api/queue", { url, guestId, nickname }, (d) => `Added “${d.title}” 🎶`);
     setBusy(false);
-    if (ok) {
-      setUrl("");
-      if (data.state) setState(data.state);
-      flash(`Added “${data.title}” 🎶`, true);
-    } else {
-      flash(data.error ?? "Couldn't add that one 😢", false);
-    }
+    if (ok) setUrl("");
   };
 
-  const voteSkip = async () => {
-    if (!guestId || !state?.current) return;
-    const { ok, data } = await postJson("/api/skip", { guestId, itemId: state.current.id });
-    if (data.state) setState(data.state);
-    if (ok) flash(data.skipped ? "Skipped! ⏭️" : "Vote counted 👎", true);
-    else flash(data.error ?? "Couldn't vote", false);
-  };
-
-  const remove = async (item: QueueItem) => {
-    if (!guestId) return;
-    const { ok, data } = await postJson("/api/remove", { guestId, itemId: item.id }, hostToken);
-    if (data.state) setState(data.state);
-    flash(ok ? "Removed from the queue 🗑️" : data.error ?? "Couldn't remove that", ok);
-  };
-
-  const hostAction = async (url: string, body: unknown, success: string) => {
-    const { ok, data } = await postJson(url, body, hostToken);
-    if (data.state) setState(data.state);
-    flash(ok ? success : data.error ?? "That didn't work", ok);
-  };
-  const forceSkip = () =>
-    state?.current && hostAction("/api/next", { currentId: state.current.id, reason: "host" }, "Skipped ⏭️");
-  const togglePause = () =>
-    state && hostAction("/api/host/playback", { paused: !state.paused }, state.paused ? "Playing ▶️" : "Paused ⏸️");
+  const current = state?.current;
+  const vote = () => current && act("/api/skip", { guestId, itemId: current.id }, (d) => (d.skipped ? "Skipped ⏭" : "Vote counted 👎"));
+  const skip = () =>
+    current &&
+    (isHost
+      ? act("/api/next", { currentId: current.id, reason: "host" }, "Skipped ⏭")
+      : act("/api/skip", { guestId, itemId: current.id }, "Skipped ⏭"));
+  const pause = () => state && act("/api/host/playback", { paused: !state.paused }, state.paused ? "Playing ▶" : "Paused ❚❚");
+  const remove = (item: QueueItem) => act("/api/remove", { guestId, itemId: item.id }, "Removed from the queue");
 
   // Wait for localStorage before deciding whether to ask for a name.
   if (nickname === null) return <main className="min-h-screen" />;
+  if (!nickname) return <Welcome onSave={setNickname} />;
 
-  const current = state?.current;
   const upcoming = state?.upcoming ?? [];
-  const needsName = !nickname || editingName;
-  const maxMin = state ? Math.round(state.maxDurationSec / 60) : 0;
+  const mine = upcoming.filter((item) => item.mine);
+  const positionOf = (item: QueueItem) => upcoming.indexOf(item) + 1;
 
   return (
-    <main className="mx-auto flex min-h-screen max-w-md flex-col gap-6 p-4 pb-16">
-      <header className="flex items-center justify-between gap-3">
-        <h1 className="shrink-0 whitespace-nowrap text-xl font-bold sm:text-2xl">🎉 Party Queue</h1>
-        <div className="flex min-w-0 items-center gap-2">
-          {nickname && !editingName && (
-            <button onClick={() => setEditingName(true)} className="truncate text-sm text-white/60 hover:text-white">
-              {nickname} ✏️
-            </button>
-          )}
-          {isHost ? (
-            <button
-              onClick={() => setHostToken(null)}
-              className="shrink-0 rounded-full bg-amber-500/20 px-3 py-1 text-sm font-semibold text-amber-200 hover:bg-amber-500/30"
-              title="Leave host mode"
-            >
-              👑 Exit host
-            </button>
-          ) : (
-            <button
-              onClick={() => setHostLoginOpen(true)}
-              className="shrink-0 rounded-full bg-white/10 px-3 py-1 text-sm font-semibold hover:bg-white/20"
-            >
-              🔑 Host
-            </button>
-          )}
+    <main className="mx-auto flex min-h-screen max-w-md flex-col gap-5 p-4 pb-24">
+      <header className="flex items-center justify-between gap-3 pt-1">
+        <h1 className="text-xl font-bold">🎉 Party Queue</h1>
+        <div className="flex items-center gap-2">
+          <button
+            onClick={() => (isHost ? (setHostToken(null), flash("Left host mode", true)) : (refresh(), setSheet("host")))}
+            className={`flex h-10 items-center justify-center rounded-full px-3 text-sm font-semibold transition ${
+              isHost ? "bg-amber-400/20 text-amber-200 ring-1 ring-amber-400/40" : "w-10 bg-white/10 hover:bg-white/15"
+            }`}
+            aria-label={isHost ? "Leave host mode" : "Host controls"}
+          >
+            {isHost ? "👑 Host ✕" : "👑"}
+          </button>
+          <button
+            onClick={() => setSheet("name")}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-br from-pink-500 to-fuchsia-700 font-bold uppercase shadow-lg shadow-pink-600/20"
+            aria-label={`Change your name (${nickname})`}
+          >
+            {nickname.charAt(0)}
+          </button>
         </div>
       </header>
 
-      {needsName ? (
-        <NicknameForm
-          initial={nickname}
-          onSave={(v) => {
-            setNickname(v);
-            setEditingName(false);
-          }}
-          onCancel={nickname ? () => setEditingName(false) : undefined}
+      {offline && <p className="rounded-xl bg-red-500/20 px-4 py-2 text-center text-sm text-red-200">Reconnecting to the party… 📡</p>}
+
+      <form onSubmit={submit} className="relative">
+        <input
+          type="url"
+          inputMode="url"
+          value={url}
+          onChange={(e) => setUrl(e.target.value)}
+          placeholder="Paste a YouTube link…"
+          aria-label="YouTube link"
+          className={`${inputClass} pr-16`}
         />
-      ) : (
-        <form onSubmit={submit} className="flex flex-col gap-2">
-          <label htmlFor="url" className="text-sm text-white/70">
-            Add a YouTube video{maxMin > 0 && <span className="text-white/40"> · max {maxMin} min</span>}
-          </label>
-          <input
-            id="url"
-            type="url"
-            inputMode="url"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            placeholder="Paste a YouTube link…"
-            className="rounded-xl bg-white/10 px-4 py-3 text-base outline-none ring-pink-500 placeholder:text-white/40 focus:ring-2"
-          />
-          <button
-            type="submit"
-            disabled={busy || !url.trim()}
-            className="rounded-xl bg-pink-600 py-3 font-semibold hover:bg-pink-500 disabled:opacity-40"
-          >
-            {busy ? "Adding…" : "➕ Add to queue"}
-          </button>
-        </form>
+        <button
+          type="submit"
+          disabled={busy || !url.trim()}
+          className="absolute right-1.5 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center rounded-xl bg-pink-600 text-2xl font-light transition hover:bg-pink-500 disabled:opacity-40"
+          aria-label="Add to queue"
+        >
+          {busy ? <span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" /> : "+"}
+        </button>
+      </form>
+
+      {state && (
+        <NowPlaying state={state} isHost={isHost} canVote={!!guestId} onVote={vote} onPause={pause} onSkip={skip} />
       )}
 
-      <section className="flex flex-col gap-3 rounded-2xl bg-white/5 p-4">
-        <h2 className="text-sm font-semibold uppercase tracking-wide text-white/50">Now playing</h2>
-        {current && state ? (
-          <>
-            <div className="flex items-center gap-3">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={thumbnailUrl(current.videoId)} alt="" className="h-14 w-24 shrink-0 rounded object-cover" />
-              <div className="min-w-0">
-                <p className="line-clamp-3 font-medium">{current.title}</p>
-                <p className="text-xs text-white/50">
-                  {current.mine ? "added by you" : current.addedBy && `added by ${current.addedBy}`}
-                  {current.duration !== null && ` · ${formatDuration(current.duration)}`}
-                </p>
-              </div>
-            </div>
-            {state.paused && <p className="text-sm font-semibold text-amber-200">⏸️ Paused by the host</p>}
-            {isHost && (
-              <div className="grid grid-cols-2 gap-2 rounded-xl bg-amber-500/10 p-2 ring-1 ring-amber-500/30">
-                <p className="col-span-2 px-1 text-xs font-semibold uppercase tracking-wide text-amber-200">👑 Host controls</p>
-                <button onClick={togglePause} className="rounded-lg bg-white/10 py-3 font-semibold hover:bg-white/20">
-                  {state.paused ? "▶️ Play" : "⏸️ Pause"}
-                </button>
-                <button onClick={forceSkip} className="rounded-lg bg-white/10 py-3 font-semibold hover:bg-white/20">
-                  ⏭️ Force skip
-                </button>
-              </div>
-            )}
-            {current.mine ? (
-              <button
-                onClick={voteSkip}
-                disabled={!guestId}
-                className="rounded-xl bg-white/10 py-4 text-lg font-semibold hover:bg-white/20 disabled:opacity-40"
-              >
-                ⏭️ Skip my video
-              </button>
-            ) : (
-              <>
-                <SkipMeter votes={state.skipVotes} threshold={state.skipThreshold} />
-                <button
-                  onClick={voteSkip}
-                  disabled={!guestId || state.hasVoted}
-                  className="rounded-xl bg-white/10 py-4 text-lg font-semibold hover:bg-white/20 disabled:opacity-40"
-                >
-                  {state.hasVoted ? "✅ You voted to skip" : "👎 Vote to skip"}
-                </button>
-              </>
-            )}
-          </>
-        ) : (
-          <p className="text-sm text-white/50">Nothing playing — add something! 🎵</p>
-        )}
+      <section className="flex flex-col gap-2">
+        <div className="flex items-baseline justify-between px-1">
+          <h2 className="font-semibold">{isHost ? "Full queue" : "Your queue"}</h2>
+          <span className="text-xs text-white/40">{upcoming.length} in line</span>
+        </div>
+        <QueueList
+          items={isHost ? upcoming : mine}
+          positionOf={positionOf}
+          emptyText={isHost ? "The queue is empty." : "Nothing from you yet — paste a link above 🎵"}
+          canRemove={(item) => isHost || item.mine}
+          onRemove={remove}
+          showAddedBy={isHost}
+        />
       </section>
 
-      {isHost ? (
-        <section className="flex flex-col gap-3">
-          <h2 className="text-sm font-semibold uppercase tracking-wide text-amber-200">👑 Full queue ({upcoming.length})</h2>
-          <QueueList items={upcoming} emptyText="Nothing queued yet." onRemove={remove} canRemoveAll />
-        </section>
-      ) : (
-        <section className="flex flex-col gap-3">
-          <div className="flex items-baseline justify-between gap-2">
-            <h2 className="text-sm font-semibold uppercase tracking-wide text-white/50">Your queue</h2>
-            <span className="text-xs text-white/40">
-              {upcoming.length} video{upcoming.length === 1 ? "" : "s"} in the queue
-            </span>
-          </div>
-          <QueueList
-            items={upcoming.filter((item) => item.mine)}
-            positionOf={(item) => upcoming.indexOf(item) + 1}
-            emptyText="You haven't got anything queued — paste a link above 🎵"
-            onRemove={remove}
+      {sheet === "name" && (
+        <Sheet title="Your name" onClose={() => setSheet(null)}>
+          <NameForm
+            initial={nickname}
+            submitLabel="Save"
+            onSave={(v) => {
+              setNickname(v);
+              setSheet(null);
+            }}
           />
-        </section>
+        </Sheet>
       )}
 
-      {offline && <p className="text-sm text-red-300">⚠️ Can&apos;t reach the party server — retrying…</p>}
-
-      {hostLoginOpen && !isHost && (
-        <HostLogin
-          pinSet={!!state?.hostPinSet}
-          onToken={(token) => {
-            setHostToken(token);
-            setHostLoginOpen(false);
-            flash("You're the host now 👑", true);
-          }}
-          onClose={() => setHostLoginOpen(false)}
-        />
+      {sheet === "host" && !isHost && (
+        <Sheet title="👑 Host PIN" onClose={() => setSheet(null)}>
+          <HostLogin
+            pinSet={!!state?.hostPinSet}
+            onToken={(token) => {
+              setHostToken(token);
+              setSheet(null);
+              flash("You're the host 👑", true);
+            }}
+          />
+        </Sheet>
       )}
 
       {toast && (
-        <div
-          role="status"
-          className={`fixed inset-x-4 bottom-4 mx-auto max-w-md animate-toast-in rounded-xl px-4 py-3 text-center font-medium shadow-lg ${
-            toast.ok ? "bg-emerald-600" : "bg-red-600"
-          }`}
-        >
-          {toast.text}
+        <div className="pointer-events-none fixed inset-x-0 bottom-6 z-40 flex justify-center px-4">
+          <div
+            role="status"
+            className={`max-w-sm animate-toast-in truncate rounded-full px-5 py-2.5 text-sm font-semibold shadow-xl ${
+              toast.ok ? "bg-emerald-600" : "bg-red-600"
+            }`}
+          >
+            {toast.text}
+          </div>
         </div>
       )}
     </main>
