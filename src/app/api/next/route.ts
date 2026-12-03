@@ -1,11 +1,15 @@
 import { json, readJson, stateFor } from "@/lib/api";
 import { advance } from "@/lib/store";
+import type { AdvanceReason } from "@/lib/types";
 
 export const dynamic = "force-dynamic";
 
-/** Called by the host player when a video finishes (or fails to play). */
+const REASONS: AdvanceReason[] = ["ended", "host", "too-long", "error"];
+
+/** Called by the host player when a video finishes, fails, runs too long, or the host skips. */
 export async function POST(req: Request) {
-  const { currentId } = await readJson(req);
-  const advanced = advance(typeof currentId === "string" ? currentId : undefined);
+  const { currentId, reason } = await readJson(req);
+  const why = REASONS.includes(reason as AdvanceReason) ? (reason as AdvanceReason) : "host";
+  const advanced = advance(typeof currentId === "string" ? currentId : undefined, why);
   return json({ advanced, state: stateFor() });
 }

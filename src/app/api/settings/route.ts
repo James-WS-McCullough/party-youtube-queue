@@ -1,13 +1,26 @@
 import { error, json, readJson, stateFor } from "@/lib/api";
-import { setSkipThreshold } from "@/lib/store";
+import { updateSettings, type SettingsUpdate } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
 
+const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** Body: { skipThreshold?: number, maxDurationMinutes?: number (0 = no limit) } */
 export async function POST(req: Request) {
-  const { skipThreshold } = await readJson(req);
-  if (typeof skipThreshold !== "number" || !Number.isFinite(skipThreshold)) {
-    return error("skipThreshold must be a number");
+  const { skipThreshold, maxDurationMinutes } = await readJson(req);
+  const update: SettingsUpdate = {};
+
+  if (skipThreshold !== undefined) {
+    if (!isNum(skipThreshold)) return error("skipThreshold must be a number");
+    update.skipThreshold = skipThreshold;
   }
-  setSkipThreshold(skipThreshold);
-  return json({ state: stateFor() });
+  if (maxDurationMinutes !== undefined) {
+    if (!isNum(maxDurationMinutes) || maxDurationMinutes < 0) {
+      return error("maxDurationMinutes must be a number ≥ 0");
+    }
+    update.maxDurationSec = maxDurationMinutes * 60;
+  }
+
+  const { pruned } = updateSettings(update);
+  return json({ pruned, state: stateFor() });
 }

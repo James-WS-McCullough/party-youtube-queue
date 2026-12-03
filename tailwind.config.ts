@@ -8,6 +8,20 @@ const config: Config = {
   ],
   theme: {
     extend: {
+      keyframes: {
+        "toast-in": {
+          from: { opacity: "0", transform: "translateY(24px) scale(0.97)" },
+          to: { opacity: "1", transform: "none" },
+        },
+        "card-in": {
+          from: { opacity: "0", transform: "translateY(12px)" },
+          to: { opacity: "1", transform: "none" },
+        },
+      },
+      animation: {
+        "toast-in": "toast-in 350ms cubic-bezier(0.2, 0.9, 0.3, 1.2)",
+        "card-in": "card-in 600ms ease-out 150ms both",
+      },
       backgroundImage: {
         "gradient-radial": "radial-gradient(var(--tw-gradient-stops))",
         "gradient-conic":

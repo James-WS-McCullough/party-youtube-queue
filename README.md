@@ -20,27 +20,36 @@ the page has been interacted with.
 
 ## How it works
 
-| Page | What it does |
-| --- | --- |
-| `/` (host) | Plays the queue via the YouTube IFrame API, auto-advances when a video ends (or can't be embedded), shows the QR code, up-next list, skip-vote meter, and +/− controls for the skip threshold. |
-| `/add` (guest) | Paste a YouTube link to add it, see what's playing / up next, and vote to skip (once per video). |
+### 📺 Host / TV page (`/`)
 
-Accepted links: `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/embed/…`, `/live/…`,
-`m.`/`music.` subdomains, or a bare 11-char video ID. Duplicates of anything already queued are rejected.
+- The video fills the screen. A small QR code sits in the corner (it can be hidden in settings) and gets big when the queue is empty.
+- **Lower-third toasts** pop up when a guest adds a video ("Sam added …") and ~20 seconds before the current video ends ("Next up …", or a nudge to add more if the queue is empty).
+- **Smooth transitions:** when the queue moves on, the audio fades out and a title card fades in explaining why ("⏭️ Skipped by popular vote", "⏱️ Too long — skipped", "🎬 Now playing") with the next video's title, then everything fades back in.
+- **Move the mouse** to reveal the now-playing bar and the ⚙️ settings button: votes needed to skip, max video length (default 15 min, or no limit), show/hide the QR code, skip now, and fullscreen. Clicking the video pauses or plays it.
 
-**Skip voting:** each device gets a random guest ID (stored in `localStorage`) and can vote
-once per video. When votes reach the threshold (default **3**, adjustable live from the host
-page) the video is skipped. Lowering the threshold below the votes already cast skips immediately.
+### 📱 Guest page (`/add`)
+
+- Guests pick a **nickname** once (remembered on their phone), which shows up as "added by …" on the queue and the TV.
+- Paste a YouTube link to add it. Accepted links: `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/embed/…`, `/live/…`, `m.`/`music.` subdomains, or a bare 11-character video ID. Duplicates and over-length videos are rejected.
+- **Vote to skip** once per video. When votes reach the threshold (default **3**) the video is skipped.
+- **Your own songs:** remove them from the queue with 🗑️, or skip your own song instantly while it's playing.
+
+### Video length
+
+On add, the server looks up the length from the video's YouTube watch page (no API key needed). If that fails (for example, YouTube changes the page or shows a consent wall), the video is accepted, and the TV player checks the real duration once it starts playing and skips it if it's over the limit. Lowering the limit removes any already-queued videos with a known length over the new limit.
 
 ### API
 
 | Route | Body | Purpose |
 | --- | --- | --- |
-| `GET /api/queue?guestId=` | — | Current state (`current`, `upcoming`, `skipVotes`, `skipThreshold`, `hasVoted`) |
-| `POST /api/queue` | `{ url }` | Add a video |
-| `POST /api/skip` | `{ guestId, itemId }` | Vote to skip the current video |
-| `POST /api/next` | `{ currentId }` | Advance (used by the host player when a video ends) |
-| `POST /api/settings` | `{ skipThreshold }` | Change the skip threshold (1–50) |
+| `GET /api/queue?guestId=` | — | Current state. Items include `addedBy`, `duration` and `mine` (true for the requesting guest's own items). |
+| `POST /api/queue` | `{ url, guestId, nickname }` | Add a video |
+| `POST /api/remove` | `{ guestId, itemId }` | Remove one of your own queued videos |
+| `POST /api/skip` | `{ guestId, itemId }` | Vote to skip (instant if it's your own video) |
+| `POST /api/next` | `{ currentId, reason }` | Advance. Used by the TV when a video ends, errors, runs too long, or the host skips. |
+| `POST /api/settings` | `{ skipThreshold?, maxDurationMinutes? }` | Change settings (`maxDurationMinutes: 0` = no limit) |
+
+Guest IDs are never sent back to clients, so a guest can't see another guest's ID and pretend to be them to remove their songs.
 
 ## Limitations
 

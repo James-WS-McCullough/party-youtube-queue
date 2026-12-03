@@ -51,3 +51,39 @@ export async function fetchVideoTitle(videoId: string): Promise<string | null> {
 
 export const thumbnailUrl = (videoId: string) =>
   `https://i.ytimg.com/vi/${videoId}/mqdefault.jpg`;
+
+/**
+ * Best-effort duration lookup (seconds). oEmbed doesn't expose length and the
+ * Data API needs a key, so read `lengthSeconds` from the watch page. Returns
+ * null if YouTube blocks/changes the page or the video is live — the host
+ * player re-checks the real duration once it starts playing as a backstop.
+ */
+export async function fetchVideoDuration(videoId: string): Promise<number | null> {
+  try {
+    const res = await fetch(`https://www.youtube.com/watch?v=${videoId}&hl=en`, {
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+      headers: {
+        "Accept-Language": "en-US,en;q=0.9",
+        "User-Agent":
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+        // Skip the EU cookie-consent interstitial.
+        Cookie: "CONSENT=YES+cb; SOCS=CAI",
+      },
+    });
+    if (!res.ok) return null;
+    const match = (await res.text()).match(/"lengthSeconds":"(\d+)"/);
+    const seconds = match ? Number(match[1]) : 0;
+    return seconds > 0 ? seconds : null;
+  } catch {
+    return null;
+  }
+}
+
+export function formatDuration(totalSeconds: number): string {
+  const s = Math.max(0, Math.round(totalSeconds));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = String(s % 60).padStart(2, "0");
+  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${sec}` : `${m}:${sec}`;
+}

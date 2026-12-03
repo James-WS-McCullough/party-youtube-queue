@@ -18,3 +18,13 @@ export const isGuestId = (v: unknown): v is string =>
   typeof v === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(v);
 
 export const stateFor = (guestId?: unknown) => getState(isGuestId(guestId) ? guestId : null);
+
+export const MAX_NICKNAME_LENGTH = 24;
+
+/** Trim, strip control characters and cap length; null if nothing's left. */
+export function cleanNickname(v: unknown): string | null {
+  if (typeof v !== "string") return null;
+  // eslint-disable-next-line no-control-regex
+  const name = v.replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim().slice(0, MAX_NICKNAME_LENGTH);
+  return name || null;
+}
