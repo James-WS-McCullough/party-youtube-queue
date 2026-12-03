@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { AdvanceReason, PartyState, QueueItem } from "@/lib/types";
 import { formatDuration } from "@/lib/youtube";
 import Curtain, { type CurtainContent } from "./components/Curtain";
 import JoinQR, { LocalhostWarning, useJoinUrl } from "./components/JoinQR";
+import PinInput from "./components/PinInput";
 import SettingsPanel from "./components/SettingsPanel";
 import { ToastStack, useToasts } from "./components/Toasts";
+import { useHostToken } from "./components/useHostToken";
 import { postJson, usePartyState } from "./components/usePartyState";
 import { sleep } from "./components/util";
 import YouTubePlayer, { type PlayerHandle } from "./components/YouTubePlayer";
@@ -37,8 +39,68 @@ function curtainLabel(reason: AdvanceReason | null, prev: QueueItem | null, next
   }
 }
 
+/**
+ * Start screen controls. With no PIN yet the host can optionally set one; if a
+ * PIN exists and this screen doesn't hold a host token, it must be entered so
+ * the TV can drive the queue.
+ */
+function StartForm({
+  state,
+  onSetPin,
+  onUnlock,
+  onStart,
+}: {
+  state: PartyState;
+  onSetPin: (pin: string) => Promise<string | null>;
+  onUnlock: (pin: string) => Promise<string | null>;
+  onStart: () => void;
+}) {
+  const [pin, setPin] = useState("");
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const needsUnlock = state.hostPinSet && !state.isHost;
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    if (needsUnlock || pin) {
+      if (pin.length !== 4) return setErr("The PIN is 4 digits");
+      setBusy(true);
+      const message = needsUnlock ? await onUnlock(pin) : await onSetPin(pin);
+      setBusy(false);
+      if (message) return setErr(message);
+    }
+    onStart();
+  };
+
+  return (
+    <form onSubmit={submit} className="flex w-full max-w-sm flex-col items-center gap-4">
+      {!state.isHost && (
+        <div className="flex w-full flex-col gap-2 text-center">
+          <label className="text-sm text-white/70">
+            {needsUnlock ? "🔒 This party has a host PIN — enter it to run the TV" : "🔒 Host PIN (optional)"}
+          </label>
+          <PinInput value={pin} onChange={setPin} size="lg" autoFocus={needsUnlock} />
+          {!needsUnlock && (
+            <p className="text-xs text-white/50">Lets you skip, pause and remove songs from your phone, and stops guests changing settings.</p>
+          )}
+          {err && <p className="text-sm text-red-300">{err}</p>}
+        </div>
+      )}
+      <button
+        type="submit"
+        disabled={busy || (needsUnlock && pin.length !== 4)}
+        className="rounded-full bg-pink-600 px-10 py-5 text-2xl font-semibold shadow-lg shadow-pink-600/30 transition hover:scale-105 hover:bg-pink-500 disabled:opacity-40 disabled:hover:scale-100"
+      >
+        {needsUnlock ? "🔓 Unlock & start" : "▶️ Start the party"}
+      </button>
+    </form>
+  );
+}
+
 export default function HostPage() {
-  const { state, setState, offline } = usePartyState();
+  const [hostToken, setHostToken] = useHostToken();
+  const { state, setState, offline } = usePartyState({ hostToken, intervalMs: 1000 });
   const join = useJoinUrl();
   const { toasts, push } = useToasts();
 
@@ -67,14 +129,14 @@ export default function HostPage() {
     async (reason: AdvanceReason) => {
       const item = shownRef.current;
       if (!item) return;
-      const { data } = await postJson("/api/next", { currentId: item.id, reason });
+      const { data } = await postJson("/api/next", { currentId: item.id, reason }, hostToken);
       if (data.state) setState(data.state);
     },
-    [setState],
+    [setState, hostToken],
   );
 
   const changeSettings = async (update: { skipThreshold?: number; maxDurationMinutes?: number }) => {
-    const { data } = await postJson("/api/settings", update);
+    const { data } = await postJson("/api/settings", update, hostToken);
     if (data.state) setState(data.state);
     if (data.pruned > 0) {
       push({
@@ -84,6 +146,45 @@ export default function HostPage() {
       });
     }
   };
+
+  // ---- Host PIN / pause --------------------------------------------------------
+
+  /** Set (pin) or remove (null) the host PIN. Resolves to an error message or null. */
+  const setPin = async (pin: string | null) => {
+    const { ok, data } = await postJson("/api/host/pin", { pin }, hostToken);
+    if (!ok) return data.error ?? "Couldn't update the PIN";
+    // Same tick → React batches these, so the stale-token check never sees a half-update.
+    if (data.state) setState(data.state);
+    setHostToken(data.token);
+    push({ icon: "🔒", label: "Host PIN", title: pin ? "PIN saved — tap “Host” on your phone to use it" : "PIN removed" });
+    return null;
+  };
+
+  const unlock = async (pin: string) => {
+    const { ok, data } = await postJson("/api/host/login", { pin });
+    if (!ok) return data.error ?? "Couldn't unlock";
+    setHostToken(data.token);
+    return null;
+  };
+
+  // No PIN on the server (removed, or the server restarted) means the token is meaningless.
+  useEffect(() => {
+    if (state && hostToken && !state.hostPinSet) setHostToken(null);
+  }, [state, hostToken, setHostToken]);
+
+  const togglePause = async () => {
+    const s = stateRef.current;
+    if (!s?.current) return;
+    const { data } = await postJson("/api/host/playback", { paused: !s.paused }, hostToken);
+    if (data.state) setState(data.state);
+  };
+
+  // The server's `paused` flag is the source of truth (the host's phone can flip it too).
+  const paused = state?.paused ?? false;
+  useEffect(() => {
+    if (paused) playerRef.current?.pause();
+    else playerRef.current?.play();
+  }, [paused, shown?.id]);
 
   // ---- Smooth transitions between videos ----------------------------------
 
@@ -238,7 +339,14 @@ export default function HostPage() {
       )}
 
       {/* Transparent layer: the iframe would otherwise swallow mouse events. Click = play/pause. */}
-      <div className="absolute inset-0 z-10" onClick={() => playerRef.current?.togglePlay()} />
+      <div className="absolute inset-0 z-10" onClick={togglePause} />
+
+      {/* Paused badge */}
+      {started && shown && paused && !curtainVisible && (
+        <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
+          <div className="animate-toast-in rounded-full bg-black/70 px-8 py-4 text-3xl font-semibold backdrop-blur">⏸️ Paused</div>
+        </div>
+      )}
 
       {/* Empty queue */}
       {idle && (
@@ -255,12 +363,7 @@ export default function HostPage() {
       {!started && (
         <div className="absolute inset-0 z-40 flex flex-col items-center justify-center gap-8 bg-gradient-to-br from-indigo-950 via-slate-950 to-fuchsia-950 p-6">
           <h1 className="text-6xl font-bold">🎉 Party Queue</h1>
-          <button
-            onClick={() => setStarted(true)}
-            className="rounded-full bg-pink-600 px-10 py-5 text-2xl font-semibold shadow-lg shadow-pink-600/30 transition hover:scale-105 hover:bg-pink-500"
-          >
-            ▶️ Start the party
-          </button>
+          {state && <StartForm state={state} onSetPin={setPin} onUnlock={unlock} onStart={() => setStarted(true)} />}
           <JoinQR size={180} />
           {join?.isLocalhost && (
             <div className="max-w-md">
@@ -288,6 +391,9 @@ export default function HostPage() {
           </div>
           <div className="relative flex shrink-0 items-center gap-2">
             {offline && <span className="rounded-full bg-red-600/80 px-3 py-1 text-sm">⚠️ Offline</span>}
+            {state?.hostPinSet && !state.isHost && (
+              <span className="rounded-full bg-amber-600/80 px-3 py-1 text-sm">🔒 Locked — enter the PIN in ⚙️</span>
+            )}
             <button
               onClick={() => setSettingsOpen((o) => !o)}
               className={`flex h-11 w-11 items-center justify-center rounded-full text-xl backdrop-blur transition hover:bg-white/25 ${
@@ -307,6 +413,8 @@ export default function HostPage() {
                   onSettings={changeSettings}
                   onSkip={() => advance("host")}
                   onFullscreen={toggleFullscreen}
+                  onSetPin={setPin}
+                  onUnlock={unlock}
                 />
                 {join?.isLocalhost && (
                   <div className="mt-2 w-80">

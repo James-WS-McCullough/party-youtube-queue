@@ -1,4 +1,4 @@
-import { error, json, readJson, stateFor } from "@/lib/api";
+import { error, json, readJson, requireHost, stateFor } from "@/lib/api";
 import { updateSettings, type SettingsUpdate } from "@/lib/store";
 
 export const dynamic = "force-dynamic";
@@ -7,6 +7,8 @@ const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFin
 
 /** Body: { skipThreshold?: number, maxDurationMinutes?: number (0 = no limit) } */
 export async function POST(req: Request) {
+  const denied = requireHost(req);
+  if (denied) return denied;
   const { skipThreshold, maxDurationMinutes } = await readJson(req);
   const update: SettingsUpdate = {};
 
@@ -22,5 +24,5 @@ export async function POST(req: Request) {
   }
 
   const { pruned } = updateSettings(update);
-  return json({ pruned, state: stateFor() });
+  return json({ pruned, state: stateFor(req) });
 }

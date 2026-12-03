@@ -6,7 +6,7 @@ export const dynamic = "force-dynamic";
 
 export function GET(req: Request) {
   const guestId = new URL(req.url).searchParams.get("guestId");
-  return json(stateFor(guestId));
+  return json(stateFor(req, guestId));
 }
 
 export async function POST(req: Request) {
@@ -33,5 +33,5 @@ export async function POST(req: Request) {
     };
     return error(messages[result.reason], 409);
   }
-  return json({ title: result.item.title, state: stateFor(guestId) }, 201);
+  return json({ title: result.item.title, state: stateFor(req, guestId) }, 201);
 }

@@ -31,4 +31,10 @@ export type PartyState = {
   lastAdvance: LastAdvance | null;
   /** Whether the guest who asked has already voted to skip the current video. */
   hasVoted: boolean;
+  /** Host paused playback (the TV follows this). */
+  paused: boolean;
+  /** Whether a host PIN protects the host controls. */
+  hostPinSet: boolean;
+  /** Whether the requester sent a valid host token. */
+  isHost: boolean;
 };

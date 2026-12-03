@@ -50,7 +50,8 @@ export type PlayerHandle = {
   volume(): number;
   /** Ramp the volume to `to` (0–100) over `ms`. */
   fadeVolume(to: number, ms: number): Promise<void>;
-  togglePlay(): void;
+  pause(): void;
+  play(): void;
 };
 
 type Props = {
@@ -99,11 +100,11 @@ const YouTubePlayer = forwardRef<PlayerHandle, Props>(function YouTubePlayer(
         p.setVolume(Math.round(from + ((to - from) * i) / steps));
       }
     },
-    togglePlay() {
-      const p = playerRef.current;
-      if (!readyRef.current || !p || !window.YT) return;
-      if (p.getPlayerState() === window.YT.PlayerState.PLAYING) p.pauseVideo();
-      else p.playVideo();
+    pause() {
+      if (readyRef.current) playerRef.current?.pauseVideo();
+    },
+    play() {
+      if (readyRef.current) playerRef.current?.playVideo();
     },
   }));
 

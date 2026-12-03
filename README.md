@@ -32,7 +32,16 @@ the page has been interacted with.
 - Guests pick a **nickname** once (remembered on their phone), which shows up as "added by …" on the queue and the TV.
 - Paste a YouTube link to add it. Accepted links: `youtube.com/watch?v=…`, `youtu.be/…`, `/shorts/…`, `/embed/…`, `/live/…`, `m.`/`music.` subdomains, or a bare 11-character video ID. Duplicates and over-length videos are rejected.
 - **Vote to skip** once per video. When votes reach the threshold (default **3**) the video is skipped.
+- **Your queue:** guests see only their own songs, with each one's place in the whole queue (e.g. #3 of 7, plus "🎉 Up next!").
 - **Your own songs:** remove them from the queue with 🗑️, or skip your own song instantly while it's playing.
+
+### 🔒 Host PIN
+
+- Set a 4-digit PIN on the TV, either on the start screen or in ⚙️ settings, where you can also change or remove it.
+- On a phone, tap **🔑 Host** and enter the PIN. In host mode you get the full queue (remove anything), **Force skip** and **Pause / Play**.
+- Once a PIN is set, settings, skipping, advancing, pause/play and removing other people's songs all need a host token, which you get by entering the PIN. That includes calling the API directly. A TV that doesn't have the PIN shows a 🔒 badge and asks for it.
+- After 5 wrong guesses, PIN entry locks for 30 seconds. Changing the PIN logs out every other host device.
+- The PIN lives in memory too, so restarting the server clears it.
 
 ### Video length
 
@@ -47,7 +56,12 @@ On add, the server looks up the length from the video's YouTube watch page (no A
 | `POST /api/remove` | `{ guestId, itemId }` | Remove one of your own queued videos |
 | `POST /api/skip` | `{ guestId, itemId }` | Vote to skip (instant if it's your own video) |
 | `POST /api/next` | `{ currentId, reason }` | Advance. Used by the TV when a video ends, errors, runs too long, or the host skips. |
-| `POST /api/settings` | `{ skipThreshold?, maxDurationMinutes? }` | Change settings (`maxDurationMinutes: 0` = no limit) |
+| `POST /api/settings` | `{ skipThreshold?, maxDurationMinutes? }` | Change settings (`maxDurationMinutes: 0` = no limit) 🔒 |
+| `POST /api/host/pin` | `{ pin: "1234" \| null }` | Set the first PIN (open to anyone), or change/remove it (🔒). Returns a host `token`. |
+| `POST /api/host/login` | `{ pin }` | Exchange the PIN for a host `token` |
+| `POST /api/host/playback` | `{ paused }` | Pause or resume the TV 🔒 |
+
+🔒 = needs the `x-host-token` header once a PIN is set. `/api/next` is 🔒 too, and `/api/remove` lets a host remove any song.
 
 Guest IDs are never sent back to clients, so a guest can't see another guest's ID and pretend to be them to remove their songs.
 
@@ -55,5 +69,5 @@ Guest IDs are never sent back to clients, so a guest can't see another guest's I
 
 - State is **in memory** — it resets when the server restarts, and it needs a single long-running
   Node process (`next start`), not serverless hosting like Vercel.
-- There's no host auth: anyone on the network could call `/api/next` or `/api/settings` directly.
+- Until a host PIN is set, anyone on the network can use the host controls. Whoever sets the first PIN wins, so set it on the TV before guests arrive.
 - Guest IDs live in `localStorage`, so someone determined could clear it (or use incognito) to vote twice.

@@ -11,7 +11,7 @@ export async function POST(req: Request) {
   const result = voteSkip(guestId, itemId);
   if (!result.ok) {
     const msg = result.reason === "already-voted" ? "You already voted to skip this one" : "That video isn't playing anymore";
-    return json({ error: msg, state: stateFor(guestId) }, 409);
+    return json({ error: msg, state: stateFor(req, guestId) }, 409);
   }
-  return json({ skipped: result.skipped, state: stateFor(guestId) });
+  return json({ skipped: result.skipped, state: stateFor(req, guestId) });
 }

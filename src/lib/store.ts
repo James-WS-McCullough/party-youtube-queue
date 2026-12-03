@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import type { AdvanceReason, LastAdvance, PartyState, QueueItem } from "./types";
 
 /**
@@ -17,6 +18,12 @@ type Store = {
   maxDurationSec: number;
   lastAdvance: LastAdvance | null;
   nextId: number;
+  paused: boolean;
+  hostPin: string | null;
+  /** Tokens handed out to devices that entered the PIN. */
+  hostTokens: Set<string>;
+  pinFailures: number;
+  pinLockedUntil: number;
 };
 
 export const DEFAULT_SKIP_THRESHOLD = 3;
@@ -33,17 +40,27 @@ const store: Store = (g.__partyStore ??= {
   maxDurationSec: DEFAULT_MAX_DURATION_SEC,
   lastAdvance: null,
   nextId: 1,
+  paused: false,
+  hostPin: null,
+  hostTokens: new Set(),
+  pinFailures: 0,
+  pinLockedUntil: 0,
 });
 // Fill in fields added since an older store was created (dev hot reload).
 store.maxDurationSec ??= DEFAULT_MAX_DURATION_SEC;
 store.lastAdvance ??= null;
+store.paused ??= false;
+store.hostPin ??= null;
+store.hostTokens ??= new Set();
+store.pinFailures ??= 0;
+store.pinLockedUntil ??= 0;
 
 function toPublic(item: StoredItem, guestId: string | null): QueueItem {
   const { ownerId, ...rest } = item;
   return { ...rest, duration: rest.duration ?? null, addedBy: rest.addedBy ?? null, mine: !!guestId && ownerId === guestId };
 }
 
-export function getState(guestId?: string | null): PartyState {
+export function getState(guestId?: string | null, isHost = false): PartyState {
   const gid = guestId ?? null;
   return {
     current: store.current && toPublic(store.current, gid),
@@ -53,6 +70,9 @@ export function getState(guestId?: string | null): PartyState {
     maxDurationSec: store.maxDurationSec,
     lastAdvance: store.lastAdvance,
     hasVoted: !!gid && store.skipVotes.has(gid),
+    paused: store.paused,
+    hostPinSet: store.hostPin !== null,
+    isHost,
   };
 }
 
@@ -92,6 +112,14 @@ export function removeVideo(itemId: string, guestId: string): "removed" | "not-f
   return "removed";
 }
 
+/** Host removes any queued (not yet playing) video. */
+export function removeAnyVideo(itemId: string): boolean {
+  const index = store.upcoming.findIndex((item) => item.id === itemId);
+  if (index === -1) return false;
+  store.upcoming.splice(index, 1);
+  return true;
+}
+
 /**
  * Move on to the next video. If `expectedId` is given we only advance when it
  * still matches what's playing, so a late "video ended" from the player can't
@@ -102,6 +130,7 @@ export function advance(expectedId: string | undefined, reason: AdvanceReason): 
   const fromId = store.current?.id ?? null;
   store.current = store.upcoming.shift() ?? null;
   store.skipVotes.clear();
+  store.paused = false;
   store.lastAdvance = { fromId, toId: store.current?.id ?? null, reason, at: Date.now() };
   return true;
 }
@@ -151,4 +180,58 @@ export function updateSettings(update: SettingsUpdate): { pruned: number } {
   }
 
   return { pruned };
+}
+
+export function setPaused(paused: boolean) {
+  store.paused = store.current ? paused : false;
+}
+
+// ---- Host PIN --------------------------------------------------------------
+
+const MAX_PIN_FAILURES = 5;
+const PIN_LOCKOUT_MS = 30_000;
+
+export const isValidPin = (v: unknown): v is string => typeof v === "string" && /^\d{4}$/.test(v);
+export const hostPinSet = () => store.hostPin !== null;
+export const isHostToken = (token: string | null | undefined) => !!token && store.hostTokens.has(token);
+
+function issueToken() {
+  const token = randomBytes(24).toString("base64url");
+  store.hostTokens.add(token);
+  return token;
+}
+
+/**
+ * Set, change (pin) or remove (null) the host PIN. Logs out every other host
+ * device; returns a fresh token for the device that made the change.
+ */
+export function setHostPin(pin: string | null): string | null {
+  store.hostPin = pin;
+  store.hostTokens.clear();
+  store.pinFailures = 0;
+  store.pinLockedUntil = 0;
+  return pin ? issueToken() : null;
+}
+
+export type LoginResult =
+  | { ok: true; token: string }
+  | { ok: false; reason: "no-pin" | "wrong" | "locked"; retryAfterSec?: number };
+
+/** Check a PIN. After 5 wrong guesses in a row, everyone waits 30s (10k PINs ≈ 16h to brute-force). */
+export function loginHost(pin: string): LoginResult {
+  if (!store.hostPin) return { ok: false, reason: "no-pin" };
+  const now = Date.now();
+  if (now < store.pinLockedUntil) {
+    return { ok: false, reason: "locked", retryAfterSec: Math.ceil((store.pinLockedUntil - now) / 1000) };
+  }
+  if (pin !== store.hostPin) {
+    if (++store.pinFailures >= MAX_PIN_FAILURES) {
+      store.pinFailures = 0;
+      store.pinLockedUntil = now + PIN_LOCKOUT_MS;
+      return { ok: false, reason: "locked", retryAfterSec: PIN_LOCKOUT_MS / 1000 };
+    }
+    return { ok: false, reason: "wrong" };
+  }
+  store.pinFailures = 0;
+  return { ok: true, token: issueToken() };
 }
