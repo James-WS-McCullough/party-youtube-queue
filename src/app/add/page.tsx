@@ -5,6 +5,7 @@ import type { PartyState, QueueItem } from "@/lib/types";
 import { formatDuration } from "@/lib/youtube";
 import PinInput from "../components/PinInput";
 import QueueList from "../components/QueueList";
+import SortableQueue from "../components/SortableQueue";
 import { useGuestId } from "../components/useGuestId";
 import { useHostToken } from "../components/useHostToken";
 import { useNickname } from "../components/useNickname";
@@ -133,7 +134,10 @@ function NowPlaying({
     );
   }
 
-  const meta = [current.mine ? "You" : current.addedBy, current.duration !== null && formatDuration(current.duration)].filter(Boolean);
+  const meta = [
+    current.fromBackup ? "🎶 Backup playlist" : current.mine ? "You" : current.addedBy,
+    current.duration !== null && formatDuration(current.duration),
+  ].filter(Boolean);
   const pct = Math.min(100, (state.skipVotes / state.skipThreshold) * 100);
   const secondary = "flex-1 rounded-2xl bg-white/10 py-3.5 font-semibold transition hover:bg-white/15";
 
@@ -233,6 +237,13 @@ export default function GuestPage() {
       : act("/api/skip", { guestId, itemId: current.id }, "Skipped ⏭"));
   const pause = () => state && act("/api/host/playback", { paused: !state.paused }, state.paused ? "Playing ▶" : "Paused ❚❚");
   const remove = (item: QueueItem) => act("/api/remove", { guestId, itemId: item.id }, "Removed from the queue");
+  const move = async (item: QueueItem, toIndex: number, reordered: QueueItem[]) => {
+    // Show the new order straight away; the server's answer confirms (or corrects) it.
+    setState((s) => (s ? { ...s, upcoming: reordered } : s));
+    const { ok, data } = await postJson("/api/host/reorder", { itemId: item.id, toIndex }, hostToken);
+    if (data.state) setState(data.state);
+    if (!ok) flash(data.error ?? "Couldn't move that", false);
+  };
 
   // Wait for localStorage before deciding whether to ask for a name.
   if (nickname === null) return <main className="min-h-screen" />;
@@ -297,14 +308,23 @@ export default function GuestPage() {
           <h2 className="font-semibold">{isHost ? "Full queue" : "Your queue"}</h2>
           <span className="text-xs text-white/40">{upcoming.length} in line</span>
         </div>
-        <QueueList
-          items={isHost ? upcoming : mine}
-          positionOf={positionOf}
-          emptyText={isHost ? "The queue is empty." : "Nothing from you yet — paste a link above 🎵"}
-          canRemove={(item) => isHost || item.mine}
-          onRemove={remove}
-          showAddedBy={isHost}
-        />
+        {isHost && upcoming.length > 0 ? (
+          <SortableQueue items={upcoming} onMove={move} onRemove={remove} />
+        ) : (
+          <QueueList
+            items={isHost ? upcoming : mine}
+            positionOf={positionOf}
+            emptyText={isHost ? "No guest picks queued." : "Nothing from you yet — paste a link above 🎵"}
+            canRemove={(item) => item.mine}
+            onRemove={remove}
+          />
+        )}
+        {isHost && state && state.backupCount > 0 && (
+          <p className="px-1 text-xs text-white/40">
+            Then 🎶 backup playlist ({state.backupCount} song{state.backupCount === 1 ? "" : "s"}
+            {state.backupNext ? ` · next: ${state.backupNext.title}` : ""})
+          </p>
+        )}
       </section>
 
       {sheet === "name" && (

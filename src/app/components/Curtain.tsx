@@ -35,7 +35,11 @@ export default function Curtain({ content, visible }: { content: CurtainContent 
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={thumbnailUrl(content.item.videoId)} alt="" className="w-80 rounded-2xl shadow-2xl" />
               <p className="text-4xl font-bold leading-tight">{content.item.title}</p>
-              {content.item.addedBy && <p className="text-lg text-white/60">added by {content.item.addedBy}</p>}
+              {content.item.fromBackup ? (
+                <p className="text-lg text-white/60">🎶 from the backup playlist</p>
+              ) : (
+                content.item.addedBy && <p className="text-lg text-white/60">added by {content.item.addedBy}</p>
+              )}
             </>
           ) : (
             <p className="text-4xl font-bold">Scan the QR code to add more! 🎵</p>

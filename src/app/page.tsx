@@ -3,6 +3,7 @@
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
 import type { AdvanceReason, PartyState, QueueItem } from "@/lib/types";
 import { formatDuration } from "@/lib/youtube";
+import BackupEditor from "./components/BackupEditor";
 import Curtain, { type CurtainContent } from "./components/Curtain";
 import JoinQR, { LocalhostWarning, useJoinUrl } from "./components/JoinQR";
 import PinInput from "./components/PinInput";
@@ -116,6 +117,7 @@ export default function HostPage() {
   const [controlsVisible, setControlsVisible] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [showQr, setShowQr] = useState(true);
+  const [backupOpen, setBackupOpen] = useState(false);
 
   const playerRef = useRef<PlayerHandle>(null);
   const stateRef = useRef<PartyState | null>(null);
@@ -259,14 +261,18 @@ export default function HostPage() {
       if (remaining > NEXT_UP_LEAD_SEC || p.current < 5) return;
 
       nextUpShownFor.current = item.id;
-      const next = s.upcoming[0];
+      const next = s.upcoming[0] ?? s.backupNext;
       const ms = Math.max(6000, remaining * 1000);
       if (next) {
         push({
           icon: "🎬",
           label: "Next up",
           title: next.title,
-          detail: next.addedBy ? `added by ${next.addedBy}` : undefined,
+          detail: next.fromBackup
+            ? "🎶 from the backup playlist — scan to add your own!"
+            : next.addedBy
+              ? `added by ${next.addedBy}`
+              : undefined,
           videoId: next.videoId,
           ms,
         });
@@ -283,7 +289,8 @@ export default function HostPage() {
     (duration: number) => {
       const max = stateRef.current?.maxDurationSec ?? 0;
       const item = shownRef.current;
-      if (item && max > 0 && duration > max + 1) {
+      // Backup songs were picked by the host, so the guest length limit doesn't apply.
+      if (item && !item.fromBackup && max > 0 && duration > max + 1) {
         push({ icon: "⏱️", label: "Too long", title: `${item.title} is ${formatDuration(duration)} — skipping` });
         advance("too-long");
       }
@@ -385,7 +392,11 @@ export default function HostPage() {
               <>
                 <p className="text-xs font-semibold uppercase tracking-widest text-pink-300">Now playing</p>
                 <p className="truncate text-2xl font-semibold">{shown.title}</p>
-                {shown.addedBy && <p className="text-sm text-white/60">added by {shown.addedBy}</p>}
+                {shown.fromBackup ? (
+                  <p className="text-sm text-white/60">🎶 Backup playlist</p>
+                ) : (
+                  shown.addedBy && <p className="text-sm text-white/60">added by {shown.addedBy}</p>
+                )}
               </>
             )}
           </div>
@@ -415,6 +426,10 @@ export default function HostPage() {
                   onFullscreen={toggleFullscreen}
                   onSetPin={setPin}
                   onUnlock={unlock}
+                  onEditBackup={() => {
+                    setSettingsOpen(false);
+                    setBackupOpen(true);
+                  }}
                 />
                 {join?.isLocalhost && (
                   <div className="mt-2 w-80">
@@ -445,6 +460,18 @@ export default function HostPage() {
       )}
 
       <ToastStack toasts={toasts} />
+
+      {backupOpen && (
+        <BackupEditor
+          hostToken={hostToken}
+          onClose={() => setBackupOpen(false)}
+          onSaved={(next, summary) => {
+            setState(next);
+            setBackupOpen(false);
+            push({ icon: "🎶", label: "Backup playlist", title: summary });
+          }}
+        />
+      )}
     </main>
   );
 }

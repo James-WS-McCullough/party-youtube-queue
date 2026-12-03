@@ -43,6 +43,19 @@ the page has been interacted with.
 - After 5 wrong guesses, PIN entry locks for 30 seconds. Changing the PIN logs out every other host device.
 - The PIN lives in memory too, so restarting the server clears it.
 
+### 🎶 Backup playlist
+
+In ⚙️ settings → **Backup playlist → Edit**, paste YouTube links, one per line. Lines that aren't YouTube links are skipped, and so are duplicates. The limit is 500 songs.
+
+- It plays whenever the guest queue is empty. **Guest picks always go first:** a new guest song plays after the current backup song finishes. It doesn't cut it off.
+- It loops forever. Turn on **🔀 Shuffle** to reshuffle every lap. The same song never plays twice in a row.
+- Backup songs aren't held to the guest max-length limit, but guests can still vote to skip them.
+- Loading a backup playlist while nothing is playing starts it straight away.
+
+### ↕️ Reordering (host)
+
+In host mode on a phone, drag the ⋮⋮ grip on any song in the full queue to move it. Moves are sent as "move this song to position N", so songs added during a drag don't get lost.
+
 ### Video length
 
 On add, the server looks up the length from the video's YouTube watch page (no API key needed). If that fails (for example, YouTube changes the page or shows a consent wall), the video is accepted, and the TV player checks the real duration once it starts playing and skips it if it's over the limit. Lowering the limit removes any already-queued videos with a known length over the new limit.
@@ -51,7 +64,7 @@ On add, the server looks up the length from the video's YouTube watch page (no A
 
 | Route | Body | Purpose |
 | --- | --- | --- |
-| `GET /api/queue?guestId=` | — | Current state. Items include `addedBy`, `duration` and `mine` (true for the requesting guest's own items). |
+| `GET /api/queue?guestId=` | — | Current state. Items include `addedBy`, `duration`, `fromBackup` and `mine` (true for the requesting guest's own items), plus `backupNext` and `backupCount`. |
 | `POST /api/queue` | `{ url, guestId, nickname }` | Add a video |
 | `POST /api/remove` | `{ guestId, itemId }` | Remove one of your own queued videos |
 | `POST /api/skip` | `{ guestId, itemId }` | Vote to skip (instant if it's your own video) |
@@ -60,6 +73,8 @@ On add, the server looks up the length from the video's YouTube watch page (no A
 | `POST /api/host/pin` | `{ pin: "1234" \| null }` | Set the first PIN (open to anyone), or change/remove it (🔒). Returns a host `token`. |
 | `POST /api/host/login` | `{ pin }` | Exchange the PIN for a host `token` |
 | `POST /api/host/playback` | `{ paused }` | Pause or resume the TV 🔒 |
+| `POST /api/host/reorder` | `{ itemId, toIndex }` | Move a queued song (0-based) 🔒 |
+| `GET` / `POST /api/host/backup` | `{ urls, shuffle? }` | Read or replace the backup playlist (`urls` is pasted text) 🔒 |
 
 🔒 = needs the `x-host-token` header once a PIN is set. `/api/next` is 🔒 too, and `/api/remove` lets a host remove any song.
 

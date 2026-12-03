@@ -24,7 +24,15 @@ type Store = {
   hostTokens: Set<string>;
   pinFailures: number;
   pinLockedUntil: number;
+  /** Host's fallback playlist; plays (looping) whenever guest picks run out. */
+  backup: BackupEntry[];
+  backupShuffle: boolean;
+  /** Play order (indexes into `backup`) for the current lap, and where we are in it. */
+  backupOrder: number[];
+  backupPos: number;
 };
+
+export type BackupEntry = { videoId: string; title: string };
 
 export const DEFAULT_SKIP_THRESHOLD = 3;
 export const MAX_SKIP_THRESHOLD = 50;
@@ -45,6 +53,10 @@ const store: Store = (g.__partyStore ??= {
   hostTokens: new Set(),
   pinFailures: 0,
   pinLockedUntil: 0,
+  backup: [],
+  backupShuffle: false,
+  backupOrder: [],
+  backupPos: 0,
 });
 // Fill in fields added since an older store was created (dev hot reload).
 store.maxDurationSec ??= DEFAULT_MAX_DURATION_SEC;
@@ -54,10 +66,20 @@ store.hostPin ??= null;
 store.hostTokens ??= new Set();
 store.pinFailures ??= 0;
 store.pinLockedUntil ??= 0;
+store.backup ??= [];
+store.backupShuffle ??= false;
+store.backupOrder ??= [];
+store.backupPos ??= 0;
 
 function toPublic(item: StoredItem, guestId: string | null): QueueItem {
   const { ownerId, ...rest } = item;
-  return { ...rest, duration: rest.duration ?? null, addedBy: rest.addedBy ?? null, mine: !!guestId && ownerId === guestId };
+  return {
+    ...rest,
+    duration: rest.duration ?? null,
+    addedBy: rest.addedBy ?? null,
+    fromBackup: !!rest.fromBackup,
+    mine: !!guestId && ownerId === guestId,
+  };
 }
 
 export function getState(guestId?: string | null, isHost = false): PartyState {
@@ -70,6 +92,8 @@ export function getState(guestId?: string | null, isHost = false): PartyState {
     maxDurationSec: store.maxDurationSec,
     lastAdvance: store.lastAdvance,
     hasVoted: !!gid && store.skipVotes.has(gid),
+    backupNext: peekBackupItem(),
+    backupCount: store.backup.length,
     paused: store.paused,
     hostPinSet: store.hostPin !== null,
     isHost,
@@ -97,7 +121,7 @@ export function addVideo(video: NewVideo): AddResult {
   if (store.upcoming.length >= MAX_QUEUE_LENGTH) return { ok: false, reason: "full" };
   if (tooLong(video.duration)) return { ok: false, reason: "too-long" };
 
-  const item: StoredItem = { ...video, id: String(store.nextId++), addedAt: Date.now() };
+  const item: StoredItem = { ...video, id: String(store.nextId++), addedAt: Date.now(), fromBackup: false };
   if (store.current) store.upcoming.push(item);
   else store.current = item;
   return { ok: true, item };
@@ -110,6 +134,16 @@ export function removeVideo(itemId: string, guestId: string): "removed" | "not-f
   if (store.upcoming[index].ownerId !== guestId) return "not-yours";
   store.upcoming.splice(index, 1);
   return "removed";
+}
+
+/** Host moves a queued video to a new position (0-based, clamped). */
+export function moveVideo(itemId: string, toIndex: number): boolean {
+  const from = store.upcoming.findIndex((item) => item.id === itemId);
+  if (from === -1) return false;
+  const [item] = store.upcoming.splice(from, 1);
+  const to = Math.min(store.upcoming.length, Math.max(0, Math.round(toIndex)));
+  store.upcoming.splice(to, 0, item);
+  return true;
 }
 
 /** Host removes any queued (not yet playing) video. */
@@ -128,7 +162,8 @@ export function removeAnyVideo(itemId: string): boolean {
 export function advance(expectedId: string | undefined, reason: AdvanceReason): boolean {
   if (expectedId !== undefined && store.current?.id !== expectedId) return false;
   const fromId = store.current?.id ?? null;
-  store.current = store.upcoming.shift() ?? null;
+  // Guest picks always come first; the backup playlist fills the gaps.
+  store.current = store.upcoming.shift() ?? takeBackupItem();
   store.skipVotes.clear();
   store.paused = false;
   store.lastAdvance = { fromId, toId: store.current?.id ?? null, reason, at: Date.now() };
@@ -234,4 +269,59 @@ export function loginHost(pin: string): LoginResult {
   }
   store.pinFailures = 0;
   return { ok: true, token: issueToken() };
+}
+
+// ---- Backup playlist -------------------------------------------------------
+
+export const MAX_BACKUP_LENGTH = 500;
+
+function shuffled(n: number): number[] {
+  const order = Array.from({ length: n }, (_, i) => i);
+  for (let i = n - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j], order[i]];
+  }
+  return order;
+}
+
+/** Start a new lap through the playlist when the current one is used up. */
+function ensureBackupLap() {
+  const n = store.backup.length;
+  if (n === 0 || (store.backupPos < store.backupOrder.length && store.backupOrder.length === n)) return;
+  store.backupOrder = store.backupShuffle ? shuffled(n) : Array.from({ length: n }, (_, i) => i);
+  // Don't play the same song twice in a row (new lap, reshuffle, or a freshly
+  // loaded list that contains what's playing right now): rotate it to the end.
+  if (n > 1 && store.backup[store.backupOrder[0]].videoId === store.current?.videoId) {
+    store.backupOrder.push(store.backupOrder.shift()!);
+  }
+  store.backupPos = 0;
+}
+
+function backupItem(entry: BackupEntry, id: string): StoredItem {
+  return { ...entry, id, duration: null, addedAt: Date.now(), addedBy: null, ownerId: null, fromBackup: true };
+}
+
+function peekBackupItem(): QueueItem | null {
+  ensureBackupLap();
+  const entry = store.backup[store.backupOrder[store.backupPos]];
+  return entry ? toPublic(backupItem(entry, "backup-next"), null) : null;
+}
+
+function takeBackupItem(): StoredItem | null {
+  ensureBackupLap();
+  const entry = store.backup[store.backupOrder[store.backupPos]];
+  if (!entry) return null;
+  store.backupPos++;
+  return backupItem(entry, String(store.nextId++));
+}
+
+export const getBackup = () => ({ entries: store.backup, shuffle: store.backupShuffle });
+
+/** Replace the backup playlist. If nothing is playing, it starts right away. */
+export function setBackup(entries: BackupEntry[], shuffle: boolean) {
+  store.backup = entries.slice(0, MAX_BACKUP_LENGTH);
+  store.backupShuffle = shuffle;
+  store.backupOrder = [];
+  store.backupPos = 0;
+  if (!store.current && store.upcoming.length === 0 && store.backup.length > 0) advance(undefined, "host");
 }

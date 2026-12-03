@@ -18,6 +18,7 @@ type Props = {
   onFullscreen: () => void;
   onSetPin: (pin: string | null) => Promise<string | null>;
   onUnlock: PinAction;
+  onEditBackup: () => void;
 };
 
 function PinForm({ submitLabel, onSubmit, onCancel }: { submitLabel: string; onSubmit: PinAction; onCancel?: () => void }) {
@@ -103,7 +104,7 @@ function HostPinSection({ state, onSetPin }: Pick<Props, "state" | "onSetPin">) 
 }
 
 export default function SettingsPanel(props: Props) {
-  const { state, showQr, onShowQr, onSettings, onSkip, onFullscreen, onSetPin, onUnlock } = props;
+  const { state, showQr, onShowQr, onSettings, onSkip, onFullscreen, onSetPin, onUnlock, onEditBackup } = props;
   const locked = state.hostPinSet && !state.isHost;
   const maxMinutes = Math.round(state.maxDurationSec / 60);
   const lengthOptions =
@@ -181,6 +182,18 @@ export default function SettingsPanel(props: Props) {
               ))}
               <option value={0}>No limit</option>
             </select>
+          </div>
+
+          <div className="flex items-center justify-between gap-3">
+            <span className="text-sm text-white/70">
+              🎶 Backup playlist
+              <span className="ml-1 text-white/40">
+                ({state.backupCount === 0 ? "empty" : `${state.backupCount} song${state.backupCount === 1 ? "" : "s"}`})
+              </span>
+            </span>
+            <button onClick={onEditBackup} className="rounded-lg bg-white/10 px-3 py-1.5 text-xs hover:bg-white/20">
+              Edit
+            </button>
           </div>
 
           {localControls}
