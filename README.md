@@ -11,12 +11,22 @@ npm run build
 npm start          # or `npm run dev` while hacking
 ```
 
-Open the host page **using your computer's LAN address** (e.g. `http://192.168.1.20:3000`,
-not `localhost`) so the QR code points somewhere phones can reach. Alternatively set
-`NEXT_PUBLIC_PUBLIC_URL=http://192.168.1.20:3000` before building.
+Open the TV page at `http://localhost:3000`. The QR code automatically uses this computer's network IP (e.g. `http://192.168.1.20:3000/add`), so guests' phones can reach it. The server listens on all network interfaces.
 
-Tap "start the party" once on the host page — browsers won't autoplay with sound until
-the page has been interacted with.
+If it picks the wrong address (VPNs and virtual adapters can confuse it), set it yourself when starting the server. No rebuild needed:
+
+```bash
+PUBLIC_URL=http://192.168.1.20:3000 npm start
+```
+
+On Windows PowerShell: `$env:PUBLIC_URL="http://192.168.1.20:3000"; npm start`
+
+Phones must be on the same Wi-Fi network. If phones can't connect:
+
+- **Windows:** allow Node.js through the firewall on private networks.
+- **WSL2:** WSL has its own internal IP, so set `PUBLIC_URL` to your Windows machine's IP and forward the port.
+
+Tap "start the party" once on the host page, because browsers won't autoplay with sound until the page has been interacted with.
 
 ## How it works
 

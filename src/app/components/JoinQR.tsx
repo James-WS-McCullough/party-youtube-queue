@@ -3,18 +3,31 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode.react";
 
+const LOCAL_HOST = /^(localhost|127\.|\[::1\]|0\.0\.0\.0)/;
+
 /**
- * Where guests should go. Set NEXT_PUBLIC_PUBLIC_URL if the address guests
- * should use differs from the one the TV opened.
+ * Where guests should go. Priority: PUBLIC_URL from the server's environment,
+ * then the address the TV opened (if it isn't localhost), then this machine's
+ * detected LAN IP with the same port.
  */
 export function useJoinUrl() {
   const [info, setInfo] = useState<{ url: string; isLocalhost: boolean } | null>(null);
   useEffect(() => {
-    const base = (process.env.NEXT_PUBLIC_PUBLIC_URL || window.location.origin).replace(/\/$/, "");
-    setInfo({
-      url: `${base}/add`,
-      isLocalhost: /^(localhost|127\.|\[::1\])/.test(new URL(base).hostname),
-    });
+    const { protocol, hostname, port, origin } = window.location;
+    const finish = (base: string) => {
+      const clean = base.replace(/\/$/, "");
+      setInfo({ url: `${clean}/add`, isLocalhost: LOCAL_HOST.test(new URL(clean).hostname) });
+    };
+    if (!LOCAL_HOST.test(hostname) && !process.env.NEXT_PUBLIC_PUBLIC_URL) return finish(origin);
+
+    fetch("/api/network", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((net: { publicUrl: string | null; lanAddresses: string[] }) => {
+        if (net.publicUrl) return finish(net.publicUrl);
+        const ip = net.lanAddresses[0];
+        finish(ip ? `${protocol}//${ip}${port ? `:${port}` : ""}` : origin);
+      })
+      .catch(() => finish(process.env.NEXT_PUBLIC_PUBLIC_URL || origin));
   }, []);
   return info;
 }
@@ -22,8 +35,9 @@ export function useJoinUrl() {
 export function LocalhostWarning() {
   return (
     <p className="rounded-lg bg-amber-500/20 px-3 py-2 text-sm text-amber-200">
-      ⚠️ Phones can&apos;t reach <code>localhost</code>. Open this page using your computer&apos;s network
-      IP (e.g. <code>http://192.168.x.x:3000</code>) so the QR code works.
+      ⚠️ Couldn&apos;t find this computer&apos;s network address, so the QR code points at{" "}
+      <code>localhost</code>, which phones can&apos;t reach. Start the server with{" "}
+      <code>PUBLIC_URL=http://&lt;your-ip&gt;:3000</code>, or open this page using your computer&apos;s IP.
     </p>
   );
 }
